@@ -94,7 +94,7 @@ export function quoteIdent(value: any): string {
 }
 
 // Ported from PostgreSQL 9.2.4 source code in src/interfaces/libpq/fe-exec.c
-export function quoteLiteral(value: any) {
+export function quoteLiteral(value: any, forceNumeric = false) {
 
   let literal = ''
   let explicitCast: string | null = null
@@ -110,7 +110,7 @@ export function quoteLiteral(value: any) {
   } else if (Number.isNaN(value)) {
     return "'NaN'"
   } else if (typeof value === 'number') {//Test must be AFTER other special case number tests
-    return Number(value).toString()
+    return forceNumeric && Number.isInteger(value) ? Number(value).toFixed(1) : Number(value).toString()
   } else if (value === false) {
     return "'f'"
   } else if (value === true) {
@@ -197,7 +197,7 @@ export function quoteString(value: any): string {
 
 
 
-export function config(cfg:Config) {
+export function config(cfg: Config) {
 
   // default
   fmtPattern.ident = 'I'
@@ -211,7 +211,7 @@ export function config(cfg:Config) {
   }
 }
 
-export function formatWithArray(fmt:string, parameters:any[]) {
+export function formatWithArray(fmt: string, parameters: any[], forceNumeric = false) {
 
   let index = 0
   const params = parameters
@@ -223,7 +223,7 @@ export function formatWithArray(fmt:string, parameters:any[]) {
   reText += '])'
   const re = new RegExp(reText, 'g')
 
-  return fmt.replace(re,  (_, type) => {
+  return fmt.replace(re, (_, type) => {
 
     if (type === '%') {
       return '%'
@@ -248,7 +248,7 @@ export function formatWithArray(fmt:string, parameters:any[]) {
     if (type === fmtPattern.ident) {
       return quoteIdent(params[position])
     } else if (type === fmtPattern.literal) {
-      return quoteLiteral(params[position])
+      return quoteLiteral(params[position], forceNumeric);
     } else if (type === fmtPattern.string) {
       return quoteString(params[position])
     } else {
@@ -258,7 +258,10 @@ export function formatWithArray(fmt:string, parameters:any[]) {
 }
 
 export function format(fmt: string, ...args: any[]): string {
-  return formatWithArray(fmt, args)
+  return formatWithArray(fmt, args, false)
 }
 
 
+export function formatNumeric(fmt: string, ...args: any[]) : string {
+  return formatWithArray(fmt, args, true)
+}

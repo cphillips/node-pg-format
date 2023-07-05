@@ -275,6 +275,11 @@ describe('quoteLiteral(val)', function () {
     quoteLiteral(-15).should.equal('-15');
     quoteLiteral(45.13).should.equal('45.13');
     quoteLiteral(-45.13).should.equal('-45.13');
+    quoteLiteral(0, true).should.equal('0.0');
+    quoteLiteral(15, true).should.equal('15.0');
+    quoteLiteral(-15, true).should.equal('-15.0');
+    quoteLiteral(45.13, true).should.equal('45.13');
+    quoteLiteral(-45.13, true).should.equal('-45.13');
     quoteLiteral('hello world').should.equal("'hello world'");
     quoteLiteral(testArray).should.equal("'abc',1,'t',NULL,'2012-12-14 13:06:43.152+00','-Infinity','Infinity','NaN',1");
     quoteLiteral(testNestedArray).should.equal("(1, 2), (3, 4), (5, 6)");
