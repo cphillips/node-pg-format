@@ -1,7 +1,7 @@
 node-pg-format
 ==============
 
-Node.js implementation of [PostgreSQL format()](http://www.postgresql.org/docs/9.3/static/functions-string.html#FUNCTIONS-STRING-FORMAT) to safely create dynamic SQL queries. SQL identifiers and literals are escaped to help prevent SQL injection. The behavior is equivalent to [PostgreSQL format()](http://www.postgresql.org/docs/9.3/static/functions-string.html#FUNCTIONS-STRING-FORMAT). This module also supports Node buffers, arrays, and objects which is explained [below](#arrobject).
+Node.js implementation of [PostgreSQL format()](http://www.postgresql.org/docs/9.3/static/functions-string.html#FUNCTIONS-STRING-FORMAT) to safely create dynamic SQL queries. SQL identifiers and literals are escaped to help prevent SQL injection. The behavior closely follows [PostgreSQL format()](http://www.postgresql.org/docs/9.3/static/functions-string.html#FUNCTIONS-STRING-FORMAT); differences are noted under each function below. This module also supports Node buffers, arrays, and objects which is explained [below](#arrobject).
 
 ## Install
 
@@ -21,7 +21,7 @@ Returns a formatted string based on ```fmt``` which has a style similar to the C
 * ```%%``` outputs a literal ```%``` character.
 * ```%I``` outputs an escaped SQL identifier.
 * ```%L``` outputs an escaped SQL literal.
-* ```%s``` outputs a simple string.
+* ```%s``` outputs a simple string. **It is not escaped**, so never pass untrusted input to ```%s```.
 
 #### Argument position
 You can define where an argument is positioned using ```n$``` where ```n``` is the argument index starting at 1.
@@ -31,25 +31,32 @@ const sql = format('SELECT %1$L, %1$L, %L', 34, 'test');
 console.log(sql); // SELECT 34, 34, 'test'
 ```
 
-### format.config(cfg)
+### config(cfg)
 Changes the global configuration. You can change which letters are used to denote identifiers, literals, and strings in the formatted string. This is useful when the formatted string contains a PL/pgSQL function which calls [PostgreSQL format()](http://www.postgresql.org/docs/9.3/static/functions-string.html#FUNCTIONS-STRING-FORMAT) itself.
+
+Each pattern must be a single letter (```A```-```Z``` or ```a```-```z```), and the three must be different; otherwise ```config()``` throws and the current patterns stay in place. Patterns you leave out go back to their defaults (```I```, ```L```, ```s```). The setting applies to every caller of this module in the process, so reset it when you are done.
 ```js
-import { format } from 'node-pg-format';
-format.config({
+import { format, config } from 'node-pg-format';
+config({
     pattern: {
         ident: 'V',
         literal: 'C',
         string: 't'
     }
 });
-format.config(); // reset to default
+config(); // reset to default
 ```
 
 ### quoteIdent(input)
-Returns the input as an escaped SQL identifier string. ```undefined```, ```null```, and objects will throw an error.
+Returns the input as an escaped SQL identifier string. ```undefined```, ```null```, objects, functions, symbols, empty arrays and strings containing a NUL character will throw an error.
+
+The identifier is left unquoted only when PostgreSQL would read it back unchanged: lower-case letters, digits, ```_``` and ```$```, not starting with a digit, and not a reserved word. Anything else is double-quoted, including names with upper-case letters (```"UserId"```) and names containing a dot (```"schema.table"``` is one identifier). For a qualified name, pass each part separately:
+```js
+format('SELECT * FROM %I.%I', 'my_schema', 'my_table'); // SELECT * FROM my_schema.my_table
+```
 
 ### quoteLiteral(input)
-Returns the input as an escaped SQL literal string. ```undefined``` and ```null``` will return ```'NULL'```;
+Returns the input as an escaped SQL literal string. ```undefined``` and ```null``` will return ```NULL```. Numbers and bigints are output without quotes; negative numbers are wrapped in parentheses (```(-1)```) so that a minus sign in the template can never combine with them into a ```--``` comment. Functions, symbols, invalid dates, empty arrays, objects that cannot be converted to JSON and strings containing a NUL character will throw an error.
 
 ### quoteString(input)
 Returns the input as a simple string. ```undefined``` and ```null``` will return an empty string. If an array element is ```undefined``` or ```null```, it will be removed from the output string.
@@ -72,16 +79,28 @@ const myObject = { a: 1, b: 2 };
 const myNestedArray = [['a', 1], ['b', 2]];
 
 let sql = format('SELECT * FROM t WHERE c1 IN (%L) AND c2 = %L', myArray, myObject);
-console.log(sql); // SELECT * FROM t WHERE c1 IN (1,2,3) AND c2 = '{"a":1,"b":2}'
+console.log(sql); // SELECT * FROM t WHERE c1 IN (1,2,3) AND c2 = '{"a":1,"b":2}'::jsonb
 
 sql = format('INSERT INTO t (name, age) VALUES %L', myNestedArray); 
 console.log(sql); // INSERT INTO t (name, age) VALUES ('a', 1), ('b', 2)
 ```
 
+## Changes in 2.0
+
+2.0 fixes several escaping problems. Output changes in these cases:
+
+* **Negative numbers in ```%L```** are wrapped in parentheses: ```format('10-%L', -1)``` gives ```10-(-1)``` instead of ```10--1```, which started a SQL comment and hid the rest of the line (a SQL injection risk).
+* **```%I``` quotes names containing dots**: ```'a.b'``` gives ```"a.b"``` instead of ```a.b```, so input can no longer point at another schema or table. Use ```%I.%I``` for qualified names.
+* **```%I``` quotes names with upper-case letters**: ```'UserId'``` gives ```"UserId"```. Unquoted, PostgreSQL would have read it as ```userid```.
+* **More reserved words are quoted**: ```system_user```, ```current_schema```, ```collation```, ```concurrently``` and ```tablesample```.
+* **```config()``` validates its patterns** and throws for anything other than three different single letters.
+* **Clear errors instead of crashes or invalid SQL** for functions, symbols, invalid dates, empty arrays and NUL characters.
+
 ## Testing
+
+Development needs Node.js 20.19 or later.
 
 ```
 npm install
-npm run build
 npm test
 ```
