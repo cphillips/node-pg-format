@@ -72,8 +72,12 @@ describe('format(fmt, ...)', function () {
       format('some %I', 'foo/bar/baz').should.equal('some "foo/bar/baz"');
     });
 
-    it('should format as an identifier', function () {
-      format('some %I', 'foo.bar').should.equal('some foo.bar');
+    it('should quote a dotted name as a single identifier', function () {
+      format('some %I', 'foo.bar').should.equal('some "foo.bar"');
+    });
+
+    it('should format a qualified name from two identifiers', function () {
+      format('some %I.%I', 'foo', 'bar').should.equal('some foo.bar');
     });
 
     it('should not format array of array as an identifier', function () {
@@ -208,7 +212,7 @@ describe('quoteIdent(val)', function () {
     quoteIdent('foo').should.equal('foo');
     quoteIdent('_foo').should.equal('_foo');
     quoteIdent('_foo_bar$baz').should.equal('_foo_bar$baz');
-    quoteIdent('test.some.stuff').should.equal('test.some.stuff');
+    quoteIdent('test.some.stuff').should.equal('"test.some.stuff"');
     quoteIdent('test."some".stuff').should.equal('"test.""some"".stuff"');
   });
 
@@ -226,7 +230,7 @@ describe('quoteIdent(val)', function () {
     quoteIdent(-15).should.equal('"-15"');
     quoteIdent(45.13).should.equal('"45.13"');
     quoteIdent(-45.13).should.equal('"-45.13"');
-    quoteIdent(testIdentArray).should.equal('abc,AbC,"1","t","2012-12-14 13:06:43.152+00","-Infinity",Infinity,NaN,"1"');
+    quoteIdent(testIdentArray).should.equal('abc,"AbC","1","t","2012-12-14 13:06:43.152+00","-Infinity","Infinity","NaN","1"');
     (function () {
       quoteIdent(testNestedArray)
     }).should.throw(Error);
@@ -272,9 +276,9 @@ describe('quoteLiteral(val)', function () {
     quoteLiteral(false).should.equal("'f'");
     quoteLiteral(0).should.equal('0');
     quoteLiteral(15).should.equal('15');
-    quoteLiteral(-15).should.equal('-15');
+    quoteLiteral(-15).should.equal('(-15)');
     quoteLiteral(45.13).should.equal('45.13');
-    quoteLiteral(-45.13).should.equal('-45.13');
+    quoteLiteral(-45.13).should.equal('(-45.13)');
     quoteLiteral('hello world').should.equal("'hello world'");
     quoteLiteral(testArray).should.equal("'abc',1,'t',NULL,'2012-12-14 13:06:43.152+00','-Infinity','Infinity','NaN',1");
     quoteLiteral(testNestedArray).should.equal("(1, 2), (3, 4), (5, 6)");
@@ -288,5 +292,124 @@ describe('quoteLiteral(val)', function () {
 
   it('should format backslashes', function () {
     quoteLiteral('\\whoop\\').should.equal("E'\\\\whoop\\\\'");
+  });
+});
+describe('security regressions', function () {
+  afterEach(function () {
+    config();
+  });
+
+  describe('%L with negative numbers', function () {
+    it('should not produce a SQL comment after a minus sign', function () {
+      const sql = format('SELECT * FROM t WHERE x = 10-%L AND tenant = %L', -1, 5);
+      sql.should.equal('SELECT * FROM t WHERE x = 10-(-1) AND tenant = 5');
+      sql.should.not.containEql('--');
+    });
+
+    it('should wrap negative bigints too', function () {
+      //@ts-ignore
+      format('SELECT 10-%L', -1n).should.equal('SELECT 10-(-1)');
+    });
+
+    it('should wrap negative numbers inside arrays and grouped lists', function () {
+      format('10-%L', [-1, 2]).should.equal('10-(-1),2');
+      format('%L', [[-1, 2], [3, -4]]).should.equal('((-1), 2), (3, (-4))');
+    });
+
+    it('should leave non-negative numbers as they are', function () {
+      quoteLiteral(0).should.equal('0');
+      quoteLiteral(-0).should.equal('0');
+      quoteLiteral(1e21).should.equal('1e+21');
+      quoteLiteral(1e-7).should.equal('1e-7');
+    });
+  });
+
+  describe('%I', function () {
+    it('should not let a dotted name reach another schema', function () {
+      format('SELECT * FROM %I', 'pg_catalog.pg_authid').should.equal('SELECT * FROM "pg_catalog.pg_authid"');
+    });
+
+    it('should quote names with upper-case letters so their case is kept', function () {
+      quoteIdent('UserId').should.equal('"UserId"');
+      quoteIdent('ABC').should.equal('"ABC"');
+    });
+
+    it('should quote every PostgreSQL reserved word', function () {
+      for (const word of ['system_user', 'current_schema', 'tablesample', 'concurrently', 'collation',
+        'session_user', 'current_user', 'user', 'lateral', 'returning', 'window', 'select']) {
+        quoteIdent(word).should.equal('"' + word + '"');
+      }
+    });
+
+    it('should reject NUL characters', function () {
+      (function () { quoteIdent('a\u0000b'); }).should.throw(/NUL/);
+    });
+
+    it('should reject an empty array', function () {
+      (function () { format('%I', []); }).should.throw(/empty array/);
+    });
+
+    it('should reject functions and symbols', function () {
+      (function () { quoteIdent(() => 1); }).should.throw(/function/);
+      (function () { quoteIdent(Symbol('a')); }).should.throw(/symbol/);
+    });
+  });
+
+  describe('%L robustness', function () {
+    it('should throw a clear error for values that cannot be converted', function () {
+      (function () { quoteLiteral(() => 1); }).should.throw(/function/);
+      (function () { quoteLiteral(Symbol('a')); }).should.throw(/symbol/);
+      (function () { quoteLiteral({ toJSON() { return undefined; } }); }).should.throw(/JSON/);
+    });
+
+    it('should throw a clear error for invalid dates', function () {
+      (function () { quoteLiteral(new Date('nope')); }).should.throw(/Invalid date/);
+      (function () { quoteIdent(new Date('nope')); }).should.throw(/Invalid date/);
+      (function () { quoteString(new Date('nope')); }).should.throw(/Invalid date/);
+    });
+
+    it('should reject empty arrays instead of producing invalid SQL', function () {
+      (function () { format('x IN (%L)', []); }).should.throw(/empty array/);
+      (function () { format('VALUES %L', [[1], []]); }).should.throw(/empty nested array/);
+    });
+
+    it('should reject NUL characters', function () {
+      (function () { quoteLiteral('a\u0000b'); }).should.throw(/NUL/);
+      (function () { quoteLiteral({ a: 'a\u0000b' }); }).should.not.throw();
+    });
+
+    it('should still escape quotes inside JSON objects', function () {
+      quoteLiteral({ a: "x'); DROP TABLE t;--" }).should.equal("'{\"a\":\"x''); DROP TABLE t;--\"}'::jsonb");
+    });
+  });
+
+  describe('config()', function () {
+    it('should accept other single letters', function () {
+      config({ pattern: { ident: 'X', literal: 'Y', string: 'Z' } });
+      format('%X %Y %Z %I', 'a b', "c'd", 'e').should.equal(`"a b" 'c''d' e %I`);
+    });
+
+    it('should reject patterns that are not a single letter', function () {
+      for (const bad of ['ID', ']', '\\', '-', '^', '%', '1', '$', '']) {
+        (function () { config({ pattern: { ident: bad } }); }).should.throw(/single letter/);
+      }
+    });
+
+    it('should reject patterns that clash', function () {
+      (function () { config({ pattern: { ident: 'L' } }); }).should.throw(/different/);
+      (function () { config({ pattern: { literal: 'x', string: 'x' } }); }).should.throw(/different/);
+    });
+
+    it('should keep the previous patterns when the new ones are rejected', function () {
+      config({ pattern: { ident: 'X' } });
+      (function () { config({ pattern: { ident: ']' } }); }).should.throw();
+      format('%X', 'a b').should.equal('"a b"');
+    });
+
+    it('should reset to the defaults when called without arguments', function () {
+      config({ pattern: { ident: 'X' } });
+      config();
+      format('%I', 'a b').should.equal('"a b"');
+    });
   });
 });

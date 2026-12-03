@@ -1,8 +1,10 @@
 //
-// PostgreSQL reserved words
-// see: https://www.postgresql.org/docs/current/sql-keywords-appendix.html
+// Words that are always quoted by quoteIdent().
+// PostgreSQL reserved words (including "reserved (can be function or type)"), see:
+// https://www.postgresql.org/docs/current/sql-keywords-appendix.html
+// The list also keeps Amazon Redshift reserved words; quoting those is harmless in PostgreSQL.
 //
-export default  {
+const reserved: { [word: string]: boolean } = {
   "AES128": true,
   "AES256": true,
   "ALL": true,
@@ -26,7 +28,9 @@ export default  {
   "CAST": true,
   "CHECK": true,
   "COLLATE": true,
+  "COLLATION": true,
   "COLUMN": true,
+  "CONCURRENTLY": true,
   "CONSTRAINT": true,
   "CREATE": true,
   "CREDENTIALS": true,
@@ -34,6 +38,7 @@ export default  {
   "CURRENT_CATALOG": true,
   "CURRENT_DATE": true,
   "CURRENT_ROLE": true,
+  "CURRENT_SCHEMA": true,
   "CURRENT_TIME": true,
   "CURRENT_TIMESTAMP": true,
   "CURRENT_USER": true,
@@ -134,7 +139,9 @@ export default  {
   "SYMMETRIC": true,
   "SYSDATE": true,
   "SYSTEM": true,
+  "SYSTEM_USER": true,
   "TABLE": true,
+  "TABLESAMPLE": true,
   "TAG": true,
   "TDES": true,
   "TEXT255": true,
@@ -158,3 +165,5 @@ export default  {
   "WITH": true,
   "WITHOUT": true,
 }
+
+export default reserved
